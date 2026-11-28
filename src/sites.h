@@ -96,6 +96,15 @@ struct Capture {
     uint64_t length = 0;
 };
 std::vector<Capture> parseWaybackCaptures(const std::string& cdx, const std::string& folderUrl);
+// The files an archived web page links to: http(s) addresses made absolute against the page's
+// original address (a Wayback link is replaced by the address it archives), whose path looks
+// like a file, without query, fragment or duplicates, in page order.
+std::vector<std::string> linkedFileUrls(const std::string& html, const std::string& pageOriginal);
+// The links found in the capture index (by address, ignoring http/https and "www."), as captures
+// named by their path below pageFolder ("wav/galaga.zip"), or "host/path" outside it. A name is used once.
+std::vector<Capture> matchLinkedFiles(const std::vector<std::string>& links, const std::vector<Capture>& captures, const std::string& pageFolder);
+// Every link as a capture at one time, named as above: for when the capture index is not available.
+std::vector<Capture> linkedFilesAtTime(const std::vector<std::string>& links, const std::string& time, const std::string& pageFolder);
 // An http(s) address whose path ends in '/' and that has no query: a folder, likely a listing.
 bool looksLikeFolderUrl(const std::string& input);
 // A folder listing link (live or Wayback), or a single archived file from a Wayback link.
