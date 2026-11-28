@@ -292,6 +292,64 @@ std::vector<Capture> captures(const std::string& original, bool prefix, std::ato
         return {};
     }
 }
+// The name a linked file is saved under: its path below the page's folder, or host/path outside it.
+// Empty when a segment cannot be decoded.
+std::string linkedName(const std::string& link, const std::string& pageFolder) {
+    auto key = urlKey(link), folder = urlKey(pageFolder);
+    if (key.empty()) return {};
+    if (!folder.empty() && folder.back() != '/') folder += '/';
+    if (!folder.empty() && key.starts_with(folder) && key.size() > folder.size()) key.erase(0, folder.size());
+    std::string name;
+    std::istringstream segments(key);
+    std::string segment;
+    while (std::getline(segments, segment, '/')) {
+        try {
+            segment = decode(segment);
+        } catch (const std::exception&) {
+            return {};
+        }
+        if (segment.empty() || segment == "." || segment == "..") return {};
+        name += (name.empty() ? "" : "/") + safeFilename(segment);
+    }
+    return name;
+}
+// An archived web page that links to files (a list of downloads): those files, so the page is not
+// taken for the one file wanted. Empty when the page links to no files.
+Item loadLinkedFilesItem(const std::string& html, const std::string& time, const std::string& original, std::atomic_bool& stop) {
+    Item item;
+    auto links = linkedFileUrls(html, original);
+    if (links.empty()) return item;
+    auto pageFolder = original.substr(0, original.find('?'));
+    pageFolder.erase(pageFolder.rfind('/') + 1);
+    // Check each link against the archive's capture index, one lookup per folder the links are in.
+    std::vector<std::string> folders;
+    std::set<std::string> seen;
+    for (auto& url : links) {
+        auto folder = url.substr(0, url.rfind('/') + 1);
+        if (seen.insert(urlKey(folder)).second) folders.push_back(folder);
+    }
+    constexpr size_t maxLookups = 10;
+    if (folders.size() > maxLookups) {
+        LOG_WARN("%zu folders linked from %s; checking the capture index for the first %zu", folders.size(), logUrl(original).c_str(), maxLookups);
+        folders.resize(maxLookups);
+    }
+    std::vector<Capture> found;
+    for (auto& folder : folders)
+        for (auto& capture : captures(folder, true, stop)) found.push_back(std::move(capture));
+    auto files = matchLinkedFiles(links, found, pageFolder);
+    if (files.empty()) {
+        LOG_WARN("None of the %zu files linked from %s is in the capture index; listing them at the page's capture time", links.size(), logUrl(original).c_str());
+        files = linkedFilesAtTime(links, time, pageFolder);
+    }
+    for (auto& capture : files) item.files.push_back(linkedFile(capture.name, waybackRawUrl(capture.time, capture.original)));
+    auto id = folderName(original);
+    if (auto dot = id.rfind('.'); dot != npos && dot > 0) id.erase(dot);
+    item.id = safeFilename(id);
+    item.title = original;
+    item.checkAll = true;
+    finish(item);
+    return item;
+}
 Item loadWaybackItem(const WaybackLink& link, std::atomic_bool& stop) {
     std::string scheme, authority, rest;
     parts(link.original, scheme, authority, rest);
@@ -307,6 +365,12 @@ Item loadWaybackItem(const WaybackLink& link, std::atomic_bool& stop) {
         }
         auto r = fetch(waybackRawUrl(time, original), stop, "Accept: */*\r\n");
         if (r.file || !looksLikeFolderListing(r.body)) {
+            // A web page that links to files (an archived "downloads" page) is its files, not the one
+            // .htm page; the page is only the file itself when it links to none.
+            if (!r.file) {
+                auto linked = loadLinkedFilesItem(r.body, time, original, stop);
+                if (!linked.files.empty()) return linked;
+            }
             File file;
             file.format = r.type;
             auto name = filenameFromDisposition(r.disposition);
@@ -449,6 +513,47 @@ std::vector<FolderEntry> parseFolderListing(const std::string& html, const std::
 bool looksLikeFolderListing(const std::string& html) {
     auto start = lower(html.substr(0, 65536));
     return start.find("index of /") != npos || start.find("directory listing for /") != npos;
+}
+std::vector<std::string> linkedFileUrls(const std::string& html, const std::string& pageOriginal) {
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    for (auto& href : anchors(html)) {
+        auto url = resolve(pageOriginal, href);
+        if (WaybackLink wrapped; parseWaybackLink(url, wrapped)) url = wrapped.original;
+        // looksLikeFileUrl names file types only, so .htm, .html and .php pages are out.
+        if (url.empty() || url.find('?') != npos || !looksLikeFileUrl(url)) continue;
+        if (seen.insert(url).second) out.push_back(url);
+    }
+    return out;
+}
+std::vector<Capture> matchLinkedFiles(const std::vector<std::string>& links, const std::vector<Capture>& captures, const std::string& pageFolder) {
+    std::map<std::string, const Capture*> byKey;
+    for (auto& capture : captures) byKey.try_emplace(urlKey(capture.original), &capture);
+    std::vector<Capture> out;
+    std::set<std::string> names;
+    for (auto& link : links) {
+        auto found = byKey.find(urlKey(link));
+        if (found == byKey.end()) continue;
+        auto name = linkedName(link, pageFolder);
+        if (name.empty() || !names.insert(name).second) continue;
+        out.push_back(*found->second);
+        out.back().name = name;
+    }
+    return out;
+}
+std::vector<Capture> linkedFilesAtTime(const std::vector<std::string>& links, const std::string& time, const std::string& pageFolder) {
+    std::vector<Capture> out;
+    std::set<std::string> names;
+    for (auto& link : links) {
+        auto name = linkedName(link, pageFolder);
+        if (name.empty() || !names.insert(name).second) continue;
+        Capture capture;
+        capture.name = name;
+        capture.time = time;
+        capture.original = link;
+        out.push_back(std::move(capture));
+    }
+    return out;
 }
 std::vector<Capture> parseWaybackCaptures(const std::string& cdx, const std::string& folderUrl) {
     auto folder = urlKey(folderUrl);
