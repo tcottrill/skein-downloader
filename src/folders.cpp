@@ -322,9 +322,16 @@ Item loadWaybackItem(const WaybackLink& link, std::atomic_bool& stop) {
     }
     auto root = readListing(waybackRawUrl(link.time, folder), true, stop);
     WaybackLink served;
-    if (!root.listing || !parseWaybackLink(root.url, served)) throw std::runtime_error("This archived page is not a folder listing or a file.");
+    if (!parseWaybackLink(root.url, served)) {
+        if (root.listing) throw std::runtime_error("This archived page is not a folder listing or a file.");
+        served = link;
+    }
     Item item;
     for (auto& capture : captures(served.original, true, stop)) item.files.push_back(linkedFile(capture.name, waybackRawUrl(capture.time, capture.original)));
+    // The capture index lists what the archive saved below the address whether or not its page is a
+    // listing (a site's folder page can be a frameset or a home page), so a page that is not a
+    // listing still gives its files; only the archived listing pages need the page to be one.
+    if (item.files.empty() && !root.listing) throw std::runtime_error("This archived page is not a folder listing, and the archive has no files saved below it.");
     if (item.files.empty()) {
         LOG_WARN("No capture index for %s; reading its archived listing pages", logUrl(served.original).c_str());
         item = crawl(root, 1, true, stop);
