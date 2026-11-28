@@ -312,13 +312,24 @@ GitHubLink parseGitHubLink(const std::string& input) {
     if (link.repo.ends_with(".git")) link.repo.resize(link.repo.size() - 4);
     // Only the repo itself (latest release) and release pages; code, issues and other pages are not downloads.
     if (parts.size() == 2) return link;
-    if (parts[2] != "releases") throw std::runtime_error("Only GitHub release pages can be downloaded. Open the repository's Releases page and copy that link.");
-    if (parts.size() == 3 || (parts.size() == 4 && parts[3] == "latest")) return link;
     auto joinDecoded = [&](size_t from, size_t to) {
         std::string out;
         for (size_t i = from; i < to; ++i) out += (out.empty() ? "" : "/") + decode(parts[i]);
         return out;
     };
+    if (parts[2] == "tree" || parts[2] == "blob" || parts[2] == "raw") {
+        const bool tree = parts[2] == "tree";
+        if (parts.size() < (tree ? 4u : 5u)) throw std::runtime_error(tree ? "Paste a GitHub folder link, such as github.com/owner/repo/tree/main/folder." : "Paste a GitHub file link, such as github.com/owner/repo/blob/main/file.bin.");
+        for (size_t i = 3; i < parts.size(); ++i) {
+            auto segment = decode(parts[i]);
+            if (segment.empty() || segment == "." || segment == ".." || segment.find('/') != std::string::npos) throw std::runtime_error("Invalid GitHub path.");
+        }
+        link.kind = tree ? GitHubLink::Kind::Tree : GitHubLink::Kind::Blob;
+        link.refPath = joinDecoded(3, parts.size());
+        return link;
+    }
+    if (parts[2] != "releases") throw std::runtime_error("Only GitHub release pages, folders and files can be downloaded. Open the repository's Releases page and copy that link, or paste a link to a folder or file.");
+    if (parts.size() == 3 || (parts.size() == 4 && parts[3] == "latest")) return link;
     if (parts[3] == "tag" && parts.size() >= 5)
         link.tag = joinDecoded(4, parts.size());
     else if (parts[3] == "download" && parts.size() >= 6) {
@@ -352,6 +363,42 @@ bool isGitHubAssetApiUrl(const std::string& url) {
     const auto number = parts[4];
     return !parts[0].empty() && !parts[1].empty() && parts[0].find_first_of("?#") == std::string::npos && parts[1].find_first_of("?#") == std::string::npos &&
            !number.empty() && number.size() <= 19 && number.find_first_not_of("0123456789") == std::string::npos;
+}
+Item parseGitHubTree(const std::string& text, const GitHubLink& link, const std::string& ref, const std::string& path) {
+    auto j = nlohmann::json::parse(text);
+    if (!j.is_object() || !j.contains("tree") || !j["tree"].is_array())
+        throw std::runtime_error(j.is_object() && j.contains("message") && j["message"].is_string() ? "GitHub: " + j["message"].get<std::string>() : "Unexpected GitHub folder data.");
+    if (j.value("truncated", false)) throw std::runtime_error("This folder has too many files for GitHub to list at once. Paste a link to a smaller folder inside it.");
+    const auto base = "https://raw.githubusercontent.com/" + link.owner + "/" + link.repo + "/" + encode(ref, true) + "/" + (path.empty() ? std::string() : encode(path, true) + "/");
+    Item item;
+    for (auto& entry : j["tree"]) {
+        if (!entry.is_object() || entry.value("type", std::string()) != "blob" || entry.value("mode", std::string()) == "120000") continue;
+        if (!entry.contains("path") || !entry["path"].is_string()) continue;
+        auto relative = entry["path"].get<std::string>();
+        File file;
+        std::istringstream in(relative);
+        std::string segment;
+        while (std::getline(in, segment, '/'))
+            if (!segment.empty()) file.name += (file.name.empty() ? "" : "/") + safeFilename(segment);
+        if (file.name.empty()) continue;
+        file.url = base + encode(relative, true);
+        if (entry.contains("size") && entry["size"].is_number_unsigned()) {
+            file.size = entry["size"].get<uint64_t>();
+            file.sizeKnown = true;
+        }
+        auto last = file.name.substr(file.name.rfind('/') == std::string::npos ? 0 : file.name.rfind('/') + 1);
+        auto dot = last.rfind('.');
+        if (dot != std::string::npos && dot + 1 < last.size()) file.format = last.substr(dot + 1);
+        item.files.push_back(std::move(file));
+    }
+    if (item.files.empty()) throw std::runtime_error("This folder has no files.");
+    std::sort(item.files.begin(), item.files.end(), [](const File& a, const File& b) {
+        return a.name < b.name;
+    });
+    item.id = safeFilename(path.empty() ? link.repo : path.substr(path.rfind('/') == std::string::npos ? 0 : path.rfind('/') + 1));
+    item.title = link.owner + "/" + link.repo + (path.empty() ? "" : "/" + path) + " (" + ref + ")";
+    item.checkAll = true;
+    return item;
 }
 Item parseGitHubRelease(const std::string& text, const GitHubLink& link) {
     // With a GitHub token saved, an asset is named by its API address: GitHub takes the token there, not on the

@@ -529,9 +529,47 @@ Item loadGitHubRelease(const std::string& input, std::atomic_bool& stop) {
         throw;
     }
 }
+Item loadGitHubFolder(const GitHubLink& link, std::atomic_bool& stop) {
+    std::vector<std::string> segments;
+    {
+        std::istringstream in(link.refPath);
+        std::string segment;
+        while (std::getline(in, segment, '/'))
+            segments.push_back(segment);
+    }
+    // The ref may contain slashes (feature/x), so try the first 1, 2, 3... segments as the ref until GitHub knows it.
+    const size_t tries = std::min<size_t>(segments.size(), 5);
+    for (size_t count = 1; count <= tries; ++count) {
+        std::string ref, path;
+        for (size_t i = 0; i < segments.size(); ++i) (i < count ? ref : path) += ((i < count ? ref : path).empty() ? "" : "/") + segments[i];
+        const auto api = "https://api.github.com/repos/" + link.owner + "/" + link.repo + "/git/trees/" + encode(ref, true) + (path.empty() ? std::string() : ":" + encode(path, true)) + "?recursive=1";
+        try {
+            auto r = get(api, L"Accept: application/vnd.github+json\r\nX-GitHub-Api-Version: 2022-11-28\r\n", stop);
+            auto body = readBody(*r, stop, 64 * 1024 * 1024, "GitHub folder data is too large (64 MiB limit).");
+            countRequest(stop);
+            return parseGitHubTree(body, link, ref, path);
+        } catch (const SignInNeeded&) {
+            throw SignInNeeded("github.com", hasSignIn("github.com", 0), false);
+        } catch (const NetworkError& e) {
+            if (e.status == 404 || e.status == 422) continue;
+            if (e.status == 403 || e.status == 429) {
+                if (hasSignIn("github.com", 0))
+                    throw std::runtime_error("GitHub refused this request for the saved token (it may lack access to this repository, or its rate limit was reached).");
+                throw std::runtime_error("GitHub's limit for lookups without signing in (60 an hour) was reached. Try again later.");
+            }
+            throw;
+        }
+    }
+    throw std::runtime_error("Folder not found. Check the link, or the repository may be private.");
+}
 Item loadItem(const std::string& input, std::atomic_bool& stop) {
     if (isHubLink(input)) return loadHubItem(input, stop);
-    if (isGitHubLink(input)) return loadGitHubRelease(input, stop);
+    if (isGitHubLink(input)) {
+        auto link = parseGitHubLink(input);
+        if (link.kind == GitHubLink::Kind::Tree) return loadGitHubFolder(link, stop);
+        if (link.kind == GitHubLink::Kind::Blob) return loadDirectLink("https://raw.githubusercontent.com/" + link.owner + "/" + link.repo + "/" + encode(link.refPath, true), stop);
+        return loadGitHubRelease(input, stop);
+    }
     if (isHostLink(input)) return loadHostItem(input, stop);
     if (isLockerLink(input)) return loadLockerItem(input, stop);
     // FTP links, including ftp://user@host ones, which loadFolderItem explains it cannot sign in to.

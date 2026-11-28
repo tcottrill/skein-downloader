@@ -73,14 +73,23 @@ bool hubRepoGated(const std::string& json);
 // The next page from a Hub API Link header; empty when this is the last page.
 std::string hubNextPage(const std::string& linkHeader);
 Item loadHubItem(const std::string& input, std::atomic_bool& stop);
-// A GitHub release link; an empty tag means the latest release.
+// A GitHub release link (an empty tag means the latest release), a folder (/tree/) link or a single-file
+// (/blob/ or /raw/) link. For the last two, refPath holds the decoded segments after tree/blob/raw joined by
+// "/": the ref and the path inside it, whose split is not known from the link alone (branches can contain slashes).
 struct GitHubLink {
+    enum class Kind { Release, Tree, Blob };
     std::string owner, repo, tag, file;
+    Kind kind = Kind::Release;
+    std::string refPath;
 };
 bool isGitHubLink(const std::string& input);
 GitHubLink parseGitHubLink(const std::string& input);
 // The release's assets plus its two source-code archives, each with its own URL.
 Item parseGitHubRelease(const std::string& json, const GitHubLink& link);
+// A folder's files from the recursive git trees API answer (paths relative to the folder at `path` in `ref`),
+// each with its raw.githubusercontent.com address. Symlinks, subfolders and submodules are left out.
+Item parseGitHubTree(const std::string& json, const GitHubLink& link, const std::string& ref, const std::string& path);
+Item loadGitHubFolder(const GitHubLink& link, std::atomic_bool& stop);
 // True for exactly https://api.github.com/repos/<owner>/<repo>/releases/assets/<number>: the address that
 // serves a release asset's bytes when asked for application/octet-stream.
 bool isGitHubAssetApiUrl(const std::string& url);
