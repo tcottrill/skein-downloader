@@ -311,7 +311,10 @@ GitHubLink parseGitHubLink(const std::string& input) {
     link.repo = parts[1];
     if (link.repo.ends_with(".git")) link.repo.resize(link.repo.size() - 4);
     // Only the repo itself (latest release) and release pages; code, issues and other pages are not downloads.
-    if (parts.size() == 2) return link;
+    if (parts.size() == 2) {
+        link.repoOnly = true;
+        return link;
+    }
     auto joinDecoded = [&](size_t from, size_t to) {
         std::string out;
         for (size_t i = from; i < to; ++i) out += (out.empty() ? "" : "/") + decode(parts[i]);

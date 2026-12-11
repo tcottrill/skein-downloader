@@ -505,6 +505,7 @@ Item loadHubItem(const std::string& input, std::atomic_bool& stop) {
     item.downloadBase = "https://huggingface.co/" + (link.kind == "models" ? std::string() : link.kind + "/") + link.repo + "/resolve/" + encode(link.revision) + "/";
     return item;
 }
+Item loadGitHubFolder(const GitHubLink& link, std::atomic_bool& stop);
 Item loadGitHubRelease(const std::string& input, std::atomic_bool& stop) {
     auto link = parseGitHubLink(input);
     auto api = "https://api.github.com/repos/" + link.owner + "/" + link.repo + "/releases/" + (link.tag.empty() ? std::string("latest") : "tags/" + encode(link.tag, true));
@@ -518,6 +519,21 @@ Item loadGitHubRelease(const std::string& input, std::atomic_bool& stop) {
     } catch (const SignInNeeded&) {
         throw SignInNeeded("github.com", hasSignIn("github.com", 0), false);
     } catch (const NetworkError& e) {
+        if (e.status == 404 && link.repoOnly) {
+            // A repository with no releases (many hold only source): offer its files on the default branch (HEAD).
+            GitHubLink tree = link;
+            tree.kind = GitHubLink::Kind::Tree;
+            tree.refPath = "HEAD";
+            try {
+                return loadGitHubFolder(tree, stop);
+            } catch (const SignInNeeded&) {
+                throw;
+            } catch (const std::runtime_error& folderError) {
+                if (std::string(folderError.what()).starts_with("Folder not found"))
+                    throw std::runtime_error("This repository was not found, or it is private.");
+                throw;
+            }
+        }
         if (e.status == 404)
             throw std::runtime_error(link.tag.empty() ? "This repository has no published releases, or it is private." : "Release not found. Check the tag, or the repository may be private.");
         if (e.status == 403 || e.status == 429) {

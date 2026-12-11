@@ -81,6 +81,8 @@ struct GitHubLink {
     std::string owner, repo, tag, file;
     Kind kind = Kind::Release;
     std::string refPath;
+    // The link named only the repository (github.com/owner/repo): its latest release, or its files when it has none.
+    bool repoOnly = false;
 };
 bool isGitHubLink(const std::string& input);
 GitHubLink parseGitHubLink(const std::string& input);
