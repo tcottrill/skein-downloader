@@ -41,7 +41,8 @@ then collects `dist/release/`. `-SkipLinux` builds only Windows; `-Distro <name>
 the WSL distribution (default `Ubuntu`).
 
 Needed:
-- Visual Studio 2022 with the C++ desktop tools (CMake and Ninja come with it).
+- Visual Studio 2022 or newer with the C++ desktop tools (CMake and Ninja come with it).
+  The scripts and the preset use the newest Visual Studio installed.
 - Inno Setup 6 for the installer: `winget install JRSoftware.InnoSetup`.
 - For Linux: a WSL distribution with bash, curl, bubblewrap and `flatpak` with the
   `org.freedesktop.Sdk//24.08` SDK, and Python 3.
@@ -59,12 +60,14 @@ installer to `build/installer/` from `packaging/windows/skein-downloader.iss`.
 `collect-release.ps1` gathers whatever has been built into `dist/release/` and reports
 anything missing.
 
-In the Visual Studio 2022 IDE: generate a solution with the `vs2022` preset and open
-`build/vs2022/SkeinDownloader.sln` (Release builds go to `dist/`, Debug to `dist/debug/`;
-F5 starts the program). Visual Studio's File > Open > Folder also picks up the preset.
+In the Visual Studio IDE: generate a solution with the `vs` preset and open
+`build/vs/SkeinDownloader.slnx` (`.sln` with Visual Studio 2022) (Release builds go to `dist/`, Debug to `dist/debug/`;
+F5 starts the program). The preset names no Visual Studio version, so CMake generates the
+solution for the newest one installed. Visual Studio's File > Open > Folder also picks up
+the preset.
 
 ```
-cmake --preset vs2022
+cmake --preset vs
 ```
 
 ### Linux
